@@ -21,8 +21,7 @@ public class UserRpcService {
         registerUserReqDTO.setEmail(email);
         Response<Long> response = userFeignApi.registerUser(registerUserReqDTO);
         if(!response.isSuccess()){
-            log.warn("用户注册失败, email: {}, 错误码: {}, 错误信息: {}",
-                    email, response.getErrorCode(), response.getMessage());
+            log.warn("用户注册失败，错误码: {}", response.getErrorCode());
             return null;
         }
         return response.getData();

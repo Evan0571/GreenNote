@@ -42,7 +42,6 @@ public class VerificationCodeServiceImpl implements VerificationCodeService {
             throw new BizException(ResponseCodeEnum.VERIFICATION_CODE_SEND_FREQUENTLY);
         }
         String verificationCode= RandomUtil.randomNumbers(6);
-        log.info("==> 邮箱号: {}, 已发送验证码: {}",email,verificationCode);
         redisTemplate.opsForValue().set(key,verificationCode,3,TimeUnit.MINUTES);
 
         threadPoolTaskExecutor.submit(() -> {
@@ -50,7 +49,7 @@ public class VerificationCodeServiceImpl implements VerificationCodeService {
             String content = String.format("您的验证码为：%s，3分钟内有效。如非本人操作，请忽略此邮件。", verificationCode);
             boolean ok = mailHelper.sendText(email, subject, content);
             if (!ok) {
-                log.warn("==> 邮件发送失败，email={}, 若需要可在此删除Redis验证码或记录重试", email);
+                log.warn("验证码邮件发送失败");
             }
         });
         return Response.success();

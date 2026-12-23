@@ -284,7 +284,7 @@ public class NoteServiceImpl implements NoteService {
         String findNoteDetailRspVOStrLocalCache = LOCAL_CACHE.getIfPresent(noteId);
         if (StringUtils.isNotBlank(findNoteDetailRspVOStrLocalCache)) {
             FindNoteDetailRspVO findNoteDetailRspVO = JsonUtils.parseObject(findNoteDetailRspVOStrLocalCache, FindNoteDetailRspVO.class);
-            log.info("==> 命中了本地缓存；{}", findNoteDetailRspVOStrLocalCache);
+            log.info("笔记详情命中本地缓存");
             // 可见性校验
             checkNoteVisibleFromVO(userId, findNoteDetailRspVO);
             return Response.success(findNoteDetailRspVO);

@@ -99,7 +99,6 @@ public class Comment2DBConsumer {
                 List<PublishCommentMqDTO> publishCommentMqDTOS = Lists.newArrayList();
                 msgs.forEach(msg -> {
                     String msgJson = new String(msg.getBody());
-                    log.info("==> Consumer - Received message: {}", msgJson);
                     publishCommentMqDTOS.add(JsonUtils.parseObject(msgJson, PublishCommentMqDTO.class));
                 });
 
@@ -172,8 +171,6 @@ public class Comment2DBConsumer {
 
                     commentBOS.add(commentBO);
                 }
-
-                log.info("## 清洗后的 CommentBOS: {}", JsonUtils.toJsonString(commentBOS));
 
                 // 编程式事务，保证整体操作的原子性
                 Integer insertedRows =transactionTemplate.execute(status -> {

@@ -15,7 +15,6 @@ spring:
       min-evictable-idle-time-millis: 300000 # 配置一个连接在连接池中最小生存的时间（单位：毫秒）
       max-evictable-idle-time-millis: 900000 # 配置一个连接在连接池中最大生存的时间（单位：毫秒）
       validation-query: SELECT 1 FROM DUAL # 配置测试连接是否可用的查询 sql
-      connectionProperties: "config.decrypt=false"
       test-on-borrow: false
       test-on-return: false
       pool-prepared-statements: false
@@ -27,8 +26,6 @@ spring:
         login-username: ${GN_DRUID_USERNAME}
         login-password: ${GN_DRUID_PASSWORD}
       filter:
-        config:
-          enabled: true
         stat:
           enabled: true
           log-slow-sql: true # 开启慢 sql 记录
@@ -66,4 +63,4 @@ rocketmq:
 
 logging:
   level:
-    com.evan.greennote.comment.biz.domain.mapper: debug
+    com.evan.greennote.comment.biz.domain.mapper: info

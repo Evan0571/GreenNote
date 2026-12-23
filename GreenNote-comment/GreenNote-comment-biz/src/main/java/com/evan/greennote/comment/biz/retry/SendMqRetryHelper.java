@@ -31,7 +31,7 @@ public class SendMqRetryHelper {
 
     //异步发送 MQ
     public void asyncSend(String topic, String body) {
-        log.info("==> 开始异步发送 MQ, Topic: {}, Body: {}", topic, body);
+        log.info("发送消息，topic: {}", topic);
 
         // 构建消息对象，并将 DTO 转成 Json 字符串设置到消息体中
         Message<String> message = MessageBuilder.withPayload(body)
@@ -73,7 +73,7 @@ public class SendMqRetryHelper {
 
     //兜底方案: 将发送失败的 MQ 写入数据库，之后，通过定时任务扫表，将发送失败的 MQ 再次发送，最终发送成功后，将该记录物理删除
     private void fallback(Exception e, String topic, String bodyJson) {
-        log.error("==> 多次发送失败, 进入兜底方案, Topic: {}, bodyJson: {}", topic, bodyJson);
+        log.error("消息重试失败，topic: {}，异常类型: {}", topic, e.getClass().getSimpleName());
 
         //
     }

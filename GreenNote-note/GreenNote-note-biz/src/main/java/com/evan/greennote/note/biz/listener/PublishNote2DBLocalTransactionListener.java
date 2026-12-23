@@ -38,7 +38,7 @@ public class PublishNote2DBLocalTransactionListener implements RocketMQLocalTran
     public RocketMQLocalTransactionState executeLocalTransaction(Message msg, Object arg) {
         // 1. 解析消息内容
         String payload = new String((byte[]) msg.getPayload());
-        log.info("## 事务消息: 开始执行本地事务：{}", payload);
+        log.info("执行笔记发布本地事务");
 
         // 消息体 Json 转 DTO
         PublishNoteDTO publishNoteDTO = JsonUtils.parseObject(payload, PublishNoteDTO.class);
@@ -124,7 +124,7 @@ public class PublishNote2DBLocalTransactionListener implements RocketMQLocalTran
     public RocketMQLocalTransactionState checkLocalTransaction(Message msg) {
         // 1. 解析消息内容
         String payload = new String((byte[]) msg.getPayload());
-        log.info("## 事务消息: 开始事务回查：{}", payload);
+        log.info("回查笔记发布本地事务");
 
         // 消息体 Json 转 DTO
         PublishNoteDTO publishNoteDTO = JsonUtils.parseObject(payload, PublishNoteDTO.class);

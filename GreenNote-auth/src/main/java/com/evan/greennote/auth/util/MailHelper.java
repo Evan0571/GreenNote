@@ -25,10 +25,10 @@ public class MailHelper {
             msg.setSubject(subject);
             msg.setText(content);
             mailSender.send(msg);
-            log.info("==> 邮件发送成功, to: {}", to);
+            log.info("邮件发送成功");
             return true;
         } catch (Exception e) {
-            log.error("==> 邮件发送失败, to: {}", to, e);
+            log.error("邮件发送失败，异常类型: {}", e.getClass().getSimpleName());
             return false;
         }
     }

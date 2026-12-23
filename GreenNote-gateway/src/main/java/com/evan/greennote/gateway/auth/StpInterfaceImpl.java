@@ -29,7 +29,6 @@ public class StpInterfaceImpl implements StpInterface {
     @SneakyThrows
     @Override
     public List<String> getPermissionList(Object loginId, String loginType){
-        log.info("## 获取用户权限列表, loginId: {}",loginId);
         String userRolesKey=RedisKeyConstants.buildUserRoleKey(Long.valueOf(loginId.toString()));
 
         String useRolesValue=redisTemplate.opsForValue().get(userRolesKey);
@@ -64,7 +63,6 @@ public class StpInterfaceImpl implements StpInterface {
     @SneakyThrows
     @Override
     public List<String> getRoleList(Object loginId, String loginType){
-        log.info("## 获取用户角色列表, loginId: {}",loginId);
         String userRolesKey= RedisKeyConstants.buildUserRoleKey(Long.valueOf(loginId.toString()));
         String userRolesValue=redisTemplate.opsForValue().get(userRolesKey);
         if(StringUtils.isBlank(userRolesValue)){

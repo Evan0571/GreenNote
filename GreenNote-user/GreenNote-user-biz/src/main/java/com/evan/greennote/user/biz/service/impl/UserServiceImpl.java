@@ -132,7 +132,7 @@ public class UserServiceImpl implements UserService {
 
         if (Objects.nonNull(avatarFile)) {
             String avatar=ossRpcService.uploadFile(avatarFile);
-            log.info("==> 调用 oss 服务成功，上传头像，url：{}", avatar);
+            log.info("上传头像成功");
             //若上传头像失败
             if(StringUtils.isBlank(avatar)){
                 throw new BizException(ResponseCodeEnum.UPLOAD_AVATAR_FAIL);
@@ -184,7 +184,7 @@ public class UserServiceImpl implements UserService {
         MultipartFile backgroundImgFile = updateUserInfoReqVO.getBackgroundImg();
         if (Objects.nonNull(backgroundImgFile)) {
             String backgroundImg=ossRpcService.uploadFile(backgroundImgFile);
-            log.info("==> 调用 oss 服务成功，上传背景图，url：{}", backgroundImgFile);
+            log.info("上传背景图成功");
             //若上传背景图失败
             if(StringUtils.isBlank(backgroundImg)){
                 throw new BizException(ResponseCodeEnum.UPLOAD_BACKGROUND_IMG_FAIL);
@@ -216,7 +216,6 @@ public class UserServiceImpl implements UserService {
         String email = registerUserReqDTO.getEmail();
         //判断邮箱是否已被注册
         UserDO userDO1=userDOMapper.selectByEmail(email);
-        log.info("==> 用户是否注册，email：{}，userDO：{}",email, JsonUtils.toJsonString(userDO1));
         //若已注册，返回用户ID
         if(Objects.nonNull(userDO1)){
             return Response.success(userDO1.getId());
@@ -295,7 +294,7 @@ public class UserServiceImpl implements UserService {
         //先从本地缓存中查询
         FindUserByIdRspDTO findUserByIdRspDTOLocalCache=LOCAL_CACHE.getIfPresent(userId);
         if(Objects.nonNull(findUserByIdRspDTOLocalCache)){
-            log.info("==> 命中了本地缓存：{}",findUserByIdRspDTOLocalCache);
+            log.info("用户信息命中本地缓存");
             return Response.success(findUserByIdRspDTOLocalCache);
         }
 
@@ -454,7 +453,7 @@ public class UserServiceImpl implements UserService {
         if (!Objects.equals(userId, LoginUserContextHolder.getUserId())) { // 如果是用户本人查看自己的主页，则不走本地缓存（对本人保证实时性）
             FindUserProfileRspVO userProfileLocalCache = PROFILE_LOCAL_CACHE.getIfPresent(userId);
             if (Objects.nonNull(userProfileLocalCache)) {
-                log.info("## 用户主页信息命中本地缓存: {}", JsonUtils.toJsonString(userProfileLocalCache));
+                log.info("用户主页信息命中本地缓存");
                 return Response.success(userProfileLocalCache);
             }
         }

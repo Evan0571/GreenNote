@@ -3,7 +3,3 @@ storage:
     endpoint: http://127.0.0.1:9000
     accessKey: ${GN_MINIO_ACCESS_KEY}
     secretKey: ${GN_MINIO_SECRET_KEY}
-  #aliyun:
-    #endpoint: oss-cn-hangzhou.aliyuncs.com
-    #accessKey: ${GN_ALIYUN_ACCESS_KEY}
-    #secretKey: ${GN_ALIYUN_SECRET_KEY}

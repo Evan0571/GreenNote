@@ -66,7 +66,7 @@ GreenNote
 
 ---
 
-## 本地运行必须中间件
+## 本地中间件
 
 > 建议全部通过 Docker 起，避免本机污染。
 
@@ -83,7 +83,30 @@ GreenNote
 
 ---
 
-## 用 Docker 一次性启动依赖
+## 本地环境与凭据
+
+运行服务前，把 [.env.example](.env.example) 复制为本机的 `.env`，只填写要启动的服务所需的变量。用独立的开发账号和新密码。不要在仓库中保存真实配置、日志或包含凭据的终端输出。
+
+```bash
+# 在仓库根目录执行，已有的 .env 会保留
+(umask 077 && cp -n .env.example .env)
+```
+
+- **Spring Boot** 从进程环境读取配置。用 IntelliJ IDEA 时，在对应服务的本地 Run Configuration 中载入 `.env` 或设置环境变量，关闭共享配置。用终端时，先将变量导出到启动服务的进程。仅创建 `.env` 不会自动配置 Java 进程。
+- **MySQL、Redis 和 Druid** 使用各自的账号或密码。含数据源的服务从 `GN_DB_PASSWORD` 读取实际数据库密码，不再加载仓库里的加密串。Druid 管理页使用独立的 `GN_DRUID_*` 凭据。Leaf 服务单独连接 `leaf` 库，读取 `GN_LEAF_DB_*`。
+- **邮件和搜索** 分别需要 SMTP 服务器、邮箱及专用授权码，以及 Canal 客户端凭据和本机词典文件的绝对路径。模板中的可选变量请在需要时再启用。
+- **MyBatis Generator** 仅在手动重新生成 Mapper 时需要额外配置。将下面两个属性填入仓库外的 `~/.greennote/mbg.properties`，限制为本人可读写。常规构建和运行不需要该文件。
+
+```properties
+greennote.db.username=
+greennote.db.password=
+```
+
+## Docker 本地中间件示例
+
+下面的 Compose 片段只将端口发布到本机，供本地调试。Compose 会从项目目录的 `.env` 读取变量。容器启动前需设置示例用到的变量，Nacos 及 Canal 的数据库账号需另行创建和授权。应用配置和容器凭据需相互匹配。已有数据卷的账号不会因为编辑 `.env` 自动更改。
+
+> 此片段未包含业务建表脚本、Cassandra 或 Redis 的 Roaring Bitmap 和 Bloom Filter 扩展。运行涉及这些组件的功能前，还需准备对应的服务与扩展。
 
 ### 1）创建 Docker 网络
 
@@ -106,9 +129,11 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: "${GN_MYSQL_ROOT_PASSWORD:?Set GN_MYSQL_ROOT_PASSWORD}"
       MYSQL_DATABASE: greennote
+      MYSQL_USER: "${GN_DB_USERNAME:?Set GN_DB_USERNAME}"
+      MYSQL_PASSWORD: "${GN_DB_PASSWORD:?Set GN_DB_PASSWORD}"
       TZ: Asia/Shanghai
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     command:
       --default-authentication-plugin=mysql_native_password
       --character-set-server=utf8mb4
@@ -124,7 +149,7 @@ services:
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${GN_REDIS_PASSWORD:?Set GN_REDIS_PASSWORD}"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - ./docker-data/redis:/data
     networks:
@@ -147,8 +172,8 @@ services:
       - NACOS_AUTH_IDENTITY_VALUE=${GN_NACOS_IDENTITY_VALUE:?Set GN_NACOS_IDENTITY_VALUE}
       - NACOS_AUTH_TOKEN=${GN_NACOS_AUTH_TOKEN:?Set GN_NACOS_AUTH_TOKEN}
     ports:
-      - "8848:8848"
-      - "9848:9848"
+      - "127.0.0.1:8848:8848"
+      - "127.0.0.1:9848:9848"
     depends_on:
       - mysql
     networks:
@@ -160,7 +185,7 @@ services:
     restart: unless-stopped
     command: sh mqnamesrv
     ports:
-      - "9876:9876"
+      - "127.0.0.1:9876:9876"
     networks:
       - greennote-net
 
@@ -170,8 +195,8 @@ services:
     restart: unless-stopped
     command: sh mqbroker -n rocketmq-namesrv:9876 --enable-proxy
     ports:
-      - "10911:10911"
-      - "10909:10909"
+      - "127.0.0.1:10911:10911"
+      - "127.0.0.1:10909:10909"
     depends_on:
       - rocketmq-namesrv
     networks:
@@ -186,7 +211,7 @@ services:
       - ES_JAVA_OPTS=-Xms512m -Xmx512m
       - xpack.security.enabled=false
     ports:
-      - "9200:9200"
+      - "127.0.0.1:9200:9200"
     volumes:
       - ./docker-data/es:/usr/share/elasticsearch/data
     networks:
@@ -197,7 +222,7 @@ services:
     container_name: greennote-canal
     restart: unless-stopped
     ports:
-      - "11111:11111"
+      - "127.0.0.1:11111:11111"
     environment:
       - canal.auto.scan=false
       - canal.destinations=example
@@ -219,8 +244,8 @@ services:
       MINIO_ROOT_PASSWORD: "${GN_MINIO_SECRET_KEY:?Set GN_MINIO_SECRET_KEY}"
     command: server /data --console-address ":9001"
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - ./docker-data/minio:/data
     networks:
@@ -252,7 +277,7 @@ docker compose -f docker-compose.middleware.yml down
    - MySQL 已开启 binlog（ROW 模式）
    - Canal `destination=example`
    - `GreenNote-search` 的 `canal.*` 配置与容器一致。
-4. 若启用文件上传，请将 OSS 服务配置改成你实际的 MinIO/OSS 凭证。
+4. 文件上传默认使用 MinIO，通过环境变量提供本地访问凭据。
 
 ---
 
@@ -270,7 +295,7 @@ docker compose -f docker-compose.middleware.yml down
 - `spring.cloud.nacos.*`（Nacos 地址与命名空间）
 - `rocketmq.name-server`
 - `elasticsearch.address`、`canal.*`（搜索服务）
-- `storage.minio.*` 或阿里云 OSS 配置（对象存储）
+- `storage.minio.*` （对象存储）
 
 ---
 

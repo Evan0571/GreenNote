@@ -186,7 +186,6 @@ public class NoteServiceImpl implements NoteService {
         // 总文档数，默认为 0
         long total = 0;
         try {
-            log.info("==> SearchRequest: {}", searchRequest.source().toString());
             // 执行搜索
             SearchResponse searchResponse = restHighLevelClient.search(searchRequest, RequestOptions.DEFAULT);
 
@@ -200,8 +199,6 @@ public class NoteServiceImpl implements NoteService {
             SearchHits hits = searchResponse.getHits();
 
             for (SearchHit hit : hits) {
-                log.info("==> 文档数据: {}", hit.getSourceAsString());
-
                 // 获取文档的所有字段（以 Map 的形式返回）
                 Map<String, Object> sourceAsMap = hit.getSourceAsMap();
 

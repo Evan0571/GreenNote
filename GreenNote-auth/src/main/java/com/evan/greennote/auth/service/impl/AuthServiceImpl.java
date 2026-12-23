@@ -7,7 +7,6 @@ import com.evan.framework.common.response.Response;
 import com.evan.greennote.auth.constant.RedisKeyConstants;
 import com.evan.greennote.auth.enums.LoginTypeEnum;
 import com.evan.greennote.auth.enums.ResponseCodeEnum;
-import com.evan.greennote.auth.filter.LoginUserContextHolder;
 import com.evan.greennote.auth.model.vo.user.UpdatePasswordReqVO;
 import com.evan.greennote.auth.model.vo.user.UserLoginReqVO;
 import com.evan.greennote.auth.rpc.UserRpcService;
@@ -53,14 +52,12 @@ public class AuthServiceImpl implements AuthService {
         switch (loginTypeEnum){
             //邮箱验证码登录
             case VERIFICATION_CODE:
-                log.info("开始验证码登录流程, email: {}", email);
                 String verificationCode=userLoginReqVO.getCode();
                 //校验入参验证码是否为空
                 Preconditions.checkArgument(StringUtils.isNotBlank(verificationCode),"验证码不能为空");
                 //构建验证码redis key
                 String key= RedisKeyConstants.buildVerificationCodeKey(email);
                 //查询存在redis中该用户的验证码
-                log.info("验证码校验结果, redis中的验证码: {}, 用户输入: {}", key, verificationCode);
                 String sentCode=(String)redisTemplate.opsForValue().get(key);
                 //判断用户提交的验证码与redis中储存的是否一致
                 if(!StringUtils.equals(verificationCode,sentCode)){
@@ -70,14 +67,12 @@ public class AuthServiceImpl implements AuthService {
                 //RPC：调用用户服务，注册用户
                 // 先查询用户是否存在
                 FindUserByEmailRspDTO existingUser = userRpcService.findUserByEmail(email);
-                log.info("用户查询结果: {}", existingUser);
                 if (existingUser != null) {
                     // 用户已存在，直接使用该用户ID登录
                     userId = existingUser.getId();
                 } else {
                     // 用户不存在，注册新用户
                     Long userIdTmp = userRpcService.registerUser(email);
-                    log.info("用户注册结果: {}", userIdTmp);
                     if (Objects.isNull(userIdTmp)) {
                         throw new BizException(ResponseCodeEnum.LOGIN_FAIL);
                     }
@@ -124,9 +119,7 @@ public class AuthServiceImpl implements AuthService {
     public Response<?> logout() {
         // 检查用户是否已登录
         if (StpUtil.isLogin()) {
-            // 获取当前登录用户的ID
-            Object loginId = StpUtil.getLoginId();
-            log.info("==> 用户退出登录， userId:{}", loginId);
+            log.info("用户退出登录");
             // 当前用户退出登录
             StpUtil.logout();
         } else {
@@ -138,14 +131,13 @@ public class AuthServiceImpl implements AuthService {
     //用户更改密码
     @Override
     public Response<?> updatePassword(UpdatePasswordReqVO updatePasswordReqVO){
-        Long userId= LoginUserContextHolder.getUserId();
         //新密码
         String newPassword=updatePasswordReqVO.getNewPassword();
         //密码加密
         String encodePassword=passwordEncoder.encode(newPassword);
         //RPC: 调用用户服务：更新密码
         userRpcService.updatePassword(encodePassword);
-        log.info("用户 {} 更新密码为：{} 密文为：{}", userId, newPassword,encodePassword);
+        log.info("用户密码更新请求已处理");
         return Response.success();
     }
 }

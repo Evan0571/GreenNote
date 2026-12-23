@@ -29,7 +29,7 @@ public class SaveNoteContentConsumer implements RocketMQListener<Message> {
         // 消息体
         String bodyJsonStr = new String(message.getBody());
 
-        log.info("## SaveNoteContentConsumer 消费了事务消息 {}", bodyJsonStr);
+        log.info("收到笔记内容保存消息");
 
         // 笔记正文保存到 Cassandra 中
         if (StringUtils.isNotBlank(bodyJsonStr)) {

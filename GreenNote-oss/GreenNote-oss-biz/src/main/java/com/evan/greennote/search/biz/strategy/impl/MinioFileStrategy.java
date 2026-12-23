@@ -53,7 +53,7 @@ public class MinioFileStrategy implements FileStrategy {
 
         //返回文件访问链接
         String url=String.format("%s/%s/%s", minioProperties.getEndpoint(), bucketName, objectName);
-        log.info("==> 上传文件至 Minio 成功，访问路径：{}",url);
+        log.info("文件上传成功");
         return url;
     }
 }

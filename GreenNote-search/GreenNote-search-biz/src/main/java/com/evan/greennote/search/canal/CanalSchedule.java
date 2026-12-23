@@ -164,7 +164,7 @@ public class CanalSchedule implements Runnable {
                     // 将列数据解析为 Map，方便后续处理
                     Map<String, Object> columnMap = parseColumns2Map(columns);
 
-                    log.info("EventType: {}, Database: {}, Table: {}, Columns: {}", eventType, database, table, columnMap);
+                    log.info("EventType: {}, Database: {}, Table: {}", eventType, database, table);
 
                     // 处理事件
                     processEvent(columnMap, table, eventType);
@@ -196,7 +196,7 @@ public class CanalSchedule implements Runnable {
     private void handleNoteEvent(Map<String, Object> columnMap, CanalEntry.EventType eventType) throws Exception {
         Object idObj = columnMap.get("id");
         if (idObj == null) {
-            log.warn("t_note event missing id. eventType={}, columnMap={}", eventType, columnMap);
+            log.warn("t_note event missing id. eventType={}", eventType);
             return;
         }
         Long noteId = Long.parseLong(idObj.toString());
@@ -208,7 +208,7 @@ public class CanalSchedule implements Runnable {
                 Object statusObj = columnMap.get("status");
                 Object visibleObj = columnMap.get("visible");
                 if (statusObj == null || visibleObj == null) {
-                    log.warn("t_note UPDATE missing status/visible. noteId={}, columnMap={}", noteId, columnMap);
+                    log.warn("t_note UPDATE missing status/visible. noteId={}", noteId);
                     return;
                 }
 

@@ -3,6 +3,7 @@
         PUBLIC "-//mybatis.org//DTD MyBatis Generator Configuration 1.0//EN"
         "http://mybatis.org/dtd/mybatis-generator-config_1_0.dtd">
 <generatorConfiguration>
+    <properties url="file:${user.home}/.greennote/mbg.properties"/>
     <context id="mysqlTables" targetRuntime="MyBatis3" defaultModelType="flat">
 
         <!-- 自动检查关键字，为关键字增加反引号，如：`type` -->
