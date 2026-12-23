@@ -278,7 +278,7 @@ public class NoteServiceImpl implements NoteService {
         Long noteId = findNoteDetailReqVO.getId();
 
         // 当前登录用户
-        Long userId = LoginUserContextHolder.getUserId();
+        Long viewerId = LoginUserContextHolder.getUserId();
 
         // 先从本地缓存中查询
         String findNoteDetailRspVOStrLocalCache = LOCAL_CACHE.getIfPresent(noteId);
@@ -286,7 +286,7 @@ public class NoteServiceImpl implements NoteService {
             FindNoteDetailRspVO findNoteDetailRspVO = JsonUtils.parseObject(findNoteDetailRspVOStrLocalCache, FindNoteDetailRspVO.class);
             log.info("笔记详情命中本地缓存");
             // 可见性校验
-            checkNoteVisibleFromVO(userId, findNoteDetailRspVO);
+            checkNoteVisibleFromVO(viewerId, findNoteDetailRspVO);
             return Response.success(findNoteDetailRspVO);
         }
 
@@ -304,7 +304,7 @@ public class NoteServiceImpl implements NoteService {
                         Objects.isNull(findNoteDetailRspVO) ? "null" : JsonUtils.toJsonString(findNoteDetailRspVO));
             });
             // 可见性校验
-            checkNoteVisibleFromVO(userId, findNoteDetailRspVO);
+            checkNoteVisibleFromVO(viewerId, findNoteDetailRspVO);
 
             return Response.success(findNoteDetailRspVO);
         }
@@ -326,12 +326,20 @@ public class NoteServiceImpl implements NoteService {
 
         // 可见性校验
         Integer visible = noteDO.getVisible();
-        checkNoteVisible(visible, userId, noteDO.getCreatorId());
+        Long creatorId = noteDO.getCreatorId();
+        checkNoteVisible(visible, viewerId, creatorId);
 
         // 并发查询优化
         // RPC: 调用用户服务
         CompletableFuture<FindUserByIdRspDTO> userResultFuture = CompletableFuture
-                .supplyAsync(() -> userRpcService.findById(userId), threadPoolTaskExecutor);
+                .supplyAsync(() -> userRpcService.findById(creatorId), threadPoolTaskExecutor)
+                .handle((profile, failure) -> {
+                    if (failure != null || profile == null || !creatorId.equals(profile.getId())) {
+                        log.warn("Author lookup failed for note {} and creator {}", noteId, creatorId, failure);
+                        throw new BizException(ResponseCodeEnum.SYSTEM_ERROR);
+                    }
+                    return profile;
+                });
 
         // RPC: 调用 K-V 存储服务获取内容
         CompletableFuture<String> contentResultFuture = CompletableFuture.completedFuture(null);
@@ -369,7 +377,7 @@ public class NoteServiceImpl implements NoteService {
                             .imgUris(imgUris)
                             .topicId(noteDO.getTopicId())
                             .topicName(noteDO.getTopicName())
-                            .creatorId(noteDO.getCreatorId())
+                            .creatorId(creatorId)
                             .creatorName(findUserByIdRspDTO.getNickname())
                             .avatar(findUserByIdRspDTO.getAvatar())
                             .videoUri(noteDO.getVideoUri())
@@ -380,7 +388,15 @@ public class NoteServiceImpl implements NoteService {
                 });
 
         // 获取拼装后的 FindNoteDetailRspVO
-        FindNoteDetailRspVO findNoteDetailRspVO = resultFuture.get();
+        FindNoteDetailRspVO findNoteDetailRspVO;
+        try {
+            findNoteDetailRspVO = resultFuture.get();
+        } catch (java.util.concurrent.ExecutionException ex) {
+            if (ex.getCause() instanceof BizException businessError) {
+                throw businessError;
+            }
+            throw ex;
+        }
 
         // 异步线程中将笔记详情存入 Redis
         threadPoolTaskExecutor.submit(() -> {
