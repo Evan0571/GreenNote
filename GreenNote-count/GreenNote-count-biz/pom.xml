@@ -29,7 +29,7 @@
         <!-- 上下文组件 -->
         <dependency>
             <groupId>com.evan</groupId>
-            <artifactId>GreenNote-spring-boot-starter-biz-context</artifactId>
+            <artifactId>GreenNote-spring-boot-starter-biz-user-context</artifactId>
             <version>${revision}</version>
         </dependency>
 
