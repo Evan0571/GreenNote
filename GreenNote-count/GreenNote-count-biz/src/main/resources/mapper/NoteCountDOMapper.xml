@@ -30,8 +30,8 @@
     where id = #{id,jdbcType=BIGINT}
   </delete>
   <insert id="insertOrUpdateLikeTotalByNoteId" parameterType="map">
-      INSERT INTO t_note_count (note_id, like_total) VALUES (#{noteId}, #{count})
-      ON DUPLICATE KEY UPDATE like_total = like_total + (#{count})
+      INSERT INTO t_note_count (note_id, like_total) VALUES (#{noteId}, GREATEST(0, #{count}))
+      ON DUPLICATE KEY UPDATE like_total = COALESCE(like_total, 0) + (#{count})
   </insert>
   <insert id="insert" parameterType="com.evan.greennote.count.biz.domain.dataobject.NoteCountDO">
     insert into t_note_count (id, note_id, like_total, 

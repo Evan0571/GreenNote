@@ -20,7 +20,6 @@ import com.evan.greennote.note.biz.domain.mapper.NoteLikeDOMapper;
 import com.evan.greennote.note.biz.domain.mapper.TopicDOMapper;
 import com.evan.greennote.note.biz.enums.*;
 import com.evan.greennote.note.biz.model.dto.CollectUnCollectNoteMqDTO;
-import com.evan.greennote.note.biz.model.dto.LikeUnlikeNoteMqDTO;
 import com.evan.greennote.note.biz.model.dto.NoteOperateMqDTO;
 import com.evan.greennote.note.biz.model.dto.PublishNoteDTO;
 import com.evan.greennote.note.biz.model.vo.*;
@@ -28,6 +27,7 @@ import com.evan.greennote.note.biz.rpc.CountRpcService;
 import com.evan.greennote.note.biz.rpc.DistributedIdGeneratorRpcService;
 import com.evan.greennote.note.biz.rpc.KeyValueRpcService;
 import com.evan.greennote.note.biz.rpc.UserRpcService;
+import com.evan.greennote.note.biz.service.NoteLikeService;
 import com.evan.greennote.note.biz.service.NoteService;
 import com.evan.greennote.note.biz.util.DateUtils;
 import com.evan.greennote.user.dto.resp.FindUserByIdRspDTO;
@@ -83,6 +83,8 @@ public class NoteServiceImpl implements NoteService {
     private RocketMQTemplate rocketMQTemplate;
     @Resource
     private NoteLikeDOMapper noteLikeDOMapper;
+    @Resource
+    private NoteLikeService noteLikeService;
     @Resource
     private NoteCollectionDOMapper noteCollectionDOMapper;
     @Resource
@@ -707,223 +709,19 @@ public class NoteServiceImpl implements NoteService {
         return Response.success();
     }
 
-    //点赞笔记
     @Override
-    public Response<?> likeNote(LikeNoteReqVO likeNoteReqVO) {
-        // 笔记ID
-        Long noteId = likeNoteReqVO.getId();
-
-        // 1. 校验被点赞的笔记是否存在，若存在，则获取发布者用户 ID
-        Long creatorId = checkNoteIsExistAndGetCreatorId(noteId);
-
-        // 2. 判断目标笔记，是否已经点赞过
-        // 当前登录用户ID
-        Long userId = LoginUserContextHolder.getUserId();
-
-        // Roaring Bitmap Key
-        String rbitmapUserNoteLikeListKey = RedisKeyConstants.buildRBitmapUserNoteLikeListKey(userId);
-
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        // Lua 脚本路径
-        script.setScriptSource(new ResourceScriptSource(new ClassPathResource("/lua/rbitmap_note_like_check.lua")));
-        // 返回值类型
-        script.setResultType(Long.class);
-
-        // 执行 Lua 脚本，拿到返回结果
-        Long result = redisTemplate.execute(script, Collections.singletonList(rbitmapUserNoteLikeListKey), noteId);
-
-        NoteLikeLuaResultEnum noteLikeLuaResultEnum = NoteLikeLuaResultEnum.valueOf(result);
-
-        // 用户点赞列表 ZSet Key
-        String userNoteLikeZSetKey = RedisKeyConstants.buildUserNoteLikeZSetKey(userId);
-
-        switch (noteLikeLuaResultEnum) {
-            // Redis 中 Roaring Bitmap 不存在
-            case NOT_EXIST -> {
-                // 从数据库中校验笔记是否被点赞，并异步初始化 Roaring Bitmap，设置过期时间
-                int count = noteLikeDOMapper.selectCountByUserIdAndNoteId(userId, noteId);
-
-                // 保底1天+随机秒数
-                long expireSeconds = 60*60*24 + RandomUtil.randomInt(60*60*24);
-
-                // 目标笔记已经被点赞
-                if (count > 0) {
-                    // 异步初始化 Roaring Bitmap
-                    threadPoolTaskExecutor.submit(() ->
-                            batchAddNoteLike2RBitmapAndExpire(userId, expireSeconds, rbitmapUserNoteLikeListKey));
-                    throw new BizException(ResponseCodeEnum.NOTE_ALREADY_LIKED);
-                }
-
-                // 若目标笔记未被点赞，查询当前用户是否有点赞其他笔记，有则同步初始化 Roaring Bitmap
-                batchAddNoteLike2RBitmapAndExpire(userId, expireSeconds, rbitmapUserNoteLikeListKey);
-
-                // 添加当前点赞笔记 ID 到 Roaring Bitmap 中
-                // Lua 脚本路径
-                script.setScriptSource(new ResourceScriptSource(new ClassPathResource("/lua/rbitmap_add_note_like_and_expire.lua")));
-                // 返回值类型
-                script.setResultType(Long.class);
-                redisTemplate.execute(script, Collections.singletonList(rbitmapUserNoteLikeListKey), noteId, expireSeconds);
-            }
-            // 目标笔记已经被点赞
-            case NOTE_LIKED -> {
-                throw new BizException(ResponseCodeEnum.NOTE_ALREADY_LIKED);
-            }
-        }
-
-        // 3. 更新用户 ZSET 点赞列表
-        LocalDateTime now = LocalDateTime.now();
-        // Lua 脚本路径
-        script.setScriptSource(new ResourceScriptSource(new ClassPathResource("/lua/note_like_check_and_update_zset.lua")));
-        // 返回值类型
-        script.setResultType(Long.class);
-
-        // 执行 Lua 脚本，拿到返回结果
-        result = redisTemplate.execute(script, Collections.singletonList(userNoteLikeZSetKey), noteId, DateUtils.localDateTime2Timestamp(now));
-
-        // 若 ZSet 列表不存在，需要重新初始化
-        if (Objects.equals(result, NoteLikeLuaResultEnum.NOT_EXIST.getCode())) {
-            // 查询当前用户最新点赞的 100 篇笔记
-            List<NoteLikeDO> noteLikeDOS = noteLikeDOMapper.selectLikedByUserIdAndLimit(userId, 100);
-
-            if (CollUtil.isNotEmpty(noteLikeDOS)) {
-                // 保底1天+随机秒数
-                long expireSeconds = 60*60*24 + RandomUtil.randomInt(60*60*24);
-                // 构建 Lua 参数
-                Object[] luaArgs = buildNoteLikeZSetLuaArgs(noteLikeDOS, expireSeconds);
-
-                DefaultRedisScript<Long> script2 = new DefaultRedisScript<>();
-                // Lua 脚本路径
-                script2.setScriptSource(new ResourceScriptSource(new ClassPathResource("/lua/batch_add_note_like_zset_and_expire.lua")));
-                // 返回值类型
-                script2.setResultType(Long.class);
-
-                redisTemplate.execute(script2, Collections.singletonList(userNoteLikeZSetKey), luaArgs);
-
-                // 再次调用 note_like_check_and_update_zset.lua 脚本，将点赞的笔记添加到 zset 中
-                redisTemplate.execute(script, Collections.singletonList(userNoteLikeZSetKey), noteId, DateUtils.localDateTime2Timestamp(now));
-            }
-        }
-
-        // 4. 发送 MQ, 将点赞数据落库
-        // 构建消息体 DTO
-        LikeUnlikeNoteMqDTO likeUnlikeNoteMqDTO = LikeUnlikeNoteMqDTO.builder()
-                .userId(userId)
-                .noteId(noteId)
-                .type(LikeUnlikeNoteTypeEnum.LIKE.getCode()) // 点赞笔记
-                .createTime(now)
-                .noteCreatorId(creatorId) // 笔记发布者 ID
-                .build();
-
-        // 构建消息对象，并将 DTO 转成 Json 字符串设置到消息体中
-        Message<String> message = MessageBuilder.withPayload(JsonUtils.toJsonString(likeUnlikeNoteMqDTO))
-                .build();
-
-        // 通过冒号连接, 可让 MQ 发送给主题 Topic 时，携带上标签 Tag
-        String destination = MQConstants.TOPIC_LIKE_OR_UNLIKE + ":" + MQConstants.TAG_LIKE;
-
-        String hashKey = String.valueOf(userId);
-
-        // 异步发送 MQ 消息，提升接口响应速度
-        rocketMQTemplate.asyncSendOrderly(destination, message, hashKey, new SendCallback() {
-            @Override
-            public void onSuccess(SendResult sendResult) {
-                log.info("==> 【笔记点赞】MQ 发送成功，SendResult: {}", sendResult);
-            }
-
-            @Override
-            public void onException(Throwable throwable) {
-                log.error("==> 【笔记点赞】MQ 发送异常: ", throwable);
-            }
-        });
-
-        return Response.success();
+    public Response<?> likeNote(LikeNoteReqVO request) {
+        return setLike(request.getId(), LikeUnlikeNoteTypeEnum.LIKE);
     }
 
-    //取消点赞笔记
     @Override
-    public Response<?> unlikeNote(UnlikeNoteReqVO unlikeNoteReqVO) {
-        // 笔记ID
-        Long noteId = unlikeNoteReqVO.getId();
+    public Response<?> unlikeNote(UnlikeNoteReqVO request) {
+        return setLike(request.getId(), LikeUnlikeNoteTypeEnum.UNLIKE);
+    }
 
-        // 1. 校验笔记是否真实存在，若存在，则获取发布者用户 ID
+    private Response<?> setLike(Long noteId, LikeUnlikeNoteTypeEnum action) {
         Long creatorId = checkNoteIsExistAndGetCreatorId(noteId);
-
-        // 2. 校验笔记是否被点赞过
-        // 当前登录用户ID
-        Long userId = LoginUserContextHolder.getUserId();
-
-        // Roaring Bitmap Key
-        String rbitmapUserNoteLikeListKey = RedisKeyConstants.buildRBitmapUserNoteLikeListKey(userId);
-
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        // Lua 脚本路径
-        script.setScriptSource(new ResourceScriptSource(new ClassPathResource("/lua/rbitmap_note_unlike_check.lua")));
-        // 返回值类型
-        script.setResultType(Long.class);
-
-        // 执行 Lua 脚本，拿到返回结果
-        Long result = redisTemplate.execute(script, Collections.singletonList(rbitmapUserNoteLikeListKey), noteId);
-
-        NoteUnlikeLuaResultEnum noteUnlikeLuaResultEnum = NoteUnlikeLuaResultEnum.valueOf(result);
-
-        switch (noteUnlikeLuaResultEnum) {
-            // Roaring Bitmap 不存在
-            case NOT_EXIST -> {
-                // 异步初始化 Roaring Bitmap
-                threadPoolTaskExecutor.submit(() -> {
-                    // 保底1天+随机秒数
-                    long expireSeconds = 60*60*24 + RandomUtil.randomInt(60*60*24);
-                    batchAddNoteLike2RBitmapAndExpire(userId, expireSeconds, rbitmapUserNoteLikeListKey);
-                });
-
-                // 从数据库中校验笔记是否被点赞
-                int count = noteLikeDOMapper.selectCountByUserIdAndNoteId(userId, noteId);
-
-                // 未点赞，无法取消点赞操作，抛出业务异常
-                if (count == 0) throw new BizException(ResponseCodeEnum.NOTE_NOT_LIKED);
-            }
-            // Roaring Bitmap 校验目标笔记未被点赞
-            case NOTE_NOT_LIKED -> throw new BizException(ResponseCodeEnum.NOTE_NOT_LIKED);
-        }
-
-        // 3. 能走到这里，说明 Roaring Bitmap 判断已点赞，直接删除 ZSET 中已点赞的笔记 ID
-        // 用户点赞列表 ZSet Key
-        String userNoteLikeZSetKey = RedisKeyConstants.buildUserNoteLikeZSetKey(userId);
-
-        redisTemplate.opsForZSet().remove(userNoteLikeZSetKey, noteId);
-
-        // 4. 发送 MQ, 数据更新落库
-        // 构建消息体 DTO
-        LikeUnlikeNoteMqDTO likeUnlikeNoteMqDTO = LikeUnlikeNoteMqDTO.builder()
-                .userId(userId)
-                .noteId(noteId)
-                .type(LikeUnlikeNoteTypeEnum.UNLIKE.getCode()) // 取消点赞笔记
-                .createTime(LocalDateTime.now())
-                .noteCreatorId(creatorId) // 笔记发布者 ID
-                .build();
-
-        // 构建消息对象，并将 DTO 转成 Json 字符串设置到消息体中
-        Message<String> message = MessageBuilder.withPayload(JsonUtils.toJsonString(likeUnlikeNoteMqDTO))
-                .build();
-
-        // 通过冒号连接, 可让 MQ 发送给主题 Topic 时，携带上标签 Tag
-        String destination = MQConstants.TOPIC_LIKE_OR_UNLIKE + ":" + MQConstants.TAG_UNLIKE;
-
-        String hashKey = String.valueOf(userId);
-
-        // 异步发送 MQ 消息，提升接口响应速度
-        rocketMQTemplate.asyncSendOrderly(destination, message, hashKey, new SendCallback() {
-            @Override
-            public void onSuccess(SendResult sendResult) {
-                log.info("==> 【笔记取消点赞】MQ 发送成功，SendResult: {}", sendResult);
-            }
-
-            @Override
-            public void onException(Throwable throwable) {
-                log.error("==> 【笔记取消点赞】MQ 发送异常: ", throwable);
-            }
-        });
-
+        noteLikeService.change(LoginUserContextHolder.getUserId(), noteId, creatorId, action);
         return Response.success();
     }
 
@@ -1311,7 +1109,10 @@ public class NoteServiceImpl implements NoteService {
     //初始化笔记点赞 Roaring Bitmap
     private void batchAddNoteLike2RBitmapAndExpire(Long userId, long expireSeconds, String rbitmapUserNoteLikeListKey) {
         try {
-            // 异步全量同步一下，并设置过期时间
+            // A concurrent write removes this token so a delayed snapshot cannot restore an old like.
+            String fillKey = RedisKeyConstants.buildLikeFillKey(userId);
+            String token = UUID.randomUUID().toString();
+            redisTemplate.opsForValue().set(fillKey, token, 60, TimeUnit.SECONDS);
             List<NoteLikeDO> noteLikeDOS = noteLikeDOMapper.selectByUserId(userId);
 
             if (CollUtil.isNotEmpty(noteLikeDOS)) {
@@ -1323,9 +1124,10 @@ public class NoteServiceImpl implements NoteService {
 
                 // 构建 Lua 参数
                 List<Object> luaArgs = Lists.newArrayList();
+                luaArgs.add(token);
                 noteLikeDOS.forEach(noteLikeDO -> luaArgs.add(noteLikeDO.getNoteId())); // 将每个点赞的笔记 ID 传入
                 luaArgs.add(expireSeconds);  // 最后一个参数是过期时间（秒）
-                redisTemplate.execute(script, Collections.singletonList(rbitmapUserNoteLikeListKey), luaArgs.toArray());
+                redisTemplate.execute(script, List.of(rbitmapUserNoteLikeListKey, fillKey), luaArgs.toArray());
             }
         } catch (Exception e) {
             log.error("## 异步初始化【笔记点赞】Roaring Bitmap 异常: ", e);

@@ -23,7 +23,7 @@
     </select>
 
     <select id="selectUserLikeCountFromNoteLikeTableByUserId" parameterType="map" resultType="int">
-        select count(*) from t_note_like where status = 1 and note_id in (
+        select count(*) from t_note_like where counted_status = 1 and note_id in (
             select id from t_note where creator_id = #{userId}
         )
     </select>
@@ -54,7 +54,7 @@
 
 
     <select id="selectCountFromNoteLikeTableByUserId" parameterType="map" resultType="int">
-        select count(*) from t_note_like where note_id = #{noteId} and status = 1
+        select count(*) from t_note_like where note_id = #{noteId} and counted_status = 1
     </select>
 
     <select id="selectCountFromNoteTableByUserId" parameterType="map" resultType="int">

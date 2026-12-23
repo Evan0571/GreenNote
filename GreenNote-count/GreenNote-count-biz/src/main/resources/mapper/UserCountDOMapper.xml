@@ -98,8 +98,8 @@
   </insert>
   <insert id="insertOrUpdateLikeTotalByUserId" parameterType="map">
       INSERT INTO t_user_count (user_id, like_total)
-      VALUES (#{userId}, #{count})
-          ON DUPLICATE KEY UPDATE like_total = like_total + (#{count});
+      VALUES (#{userId}, GREATEST(0, #{count}))
+          ON DUPLICATE KEY UPDATE like_total = COALESCE(like_total, 0) + (#{count});
   </insert>
   <insert id="insertOrUpdateNoteTotalByUserId" parameterType="map">
       INSERT INTO t_user_count (user_id, note_total)

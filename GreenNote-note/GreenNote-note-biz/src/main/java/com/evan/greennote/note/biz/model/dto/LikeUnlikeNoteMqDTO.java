@@ -17,4 +17,5 @@ public class LikeUnlikeNoteMqDTO {
     private Integer type; //0:unlike 1:like
     private LocalDateTime createTime;
     private Long noteCreatorId;
+    private Long version;
 }

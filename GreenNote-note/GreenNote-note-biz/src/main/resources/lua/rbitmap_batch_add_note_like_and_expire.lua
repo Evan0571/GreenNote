@@ -1,12 +1,10 @@
--- 操作的 Key
-local key = KEYS[1]
-
-for i = 1, #ARGV - 1 do
-    redis.call("R64.SETBIT", key, ARGV[i], 1)
+-- A write or a more recent fill invalidates this snapshot.
+if redis.call("GET", KEYS[2]) ~= ARGV[1] then
+    return -1
 end
-
----- 最后一个参数为过期时间
-local expireTime = ARGV[#ARGV]
--- 设置过期时间
-redis.call("EXPIRE", key, expireTime)
+redis.call("DEL", KEYS[2])
+for i = 2, #ARGV - 1 do
+    redis.call("R64.SETBIT", KEYS[1], ARGV[i], 1)
+end
+redis.call("EXPIRE", KEYS[1], ARGV[#ARGV])
 return 0

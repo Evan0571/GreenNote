@@ -22,7 +22,7 @@ public class RedisKeyConstants {
     //Hash Field:关注总数
     public static final String FIELD_FOLLOWING_TOTAL="followingTotal";
     //Hash Field: 笔记点赞总数
-    public static final String FIELD_LIKE_TOTAL = "likeTotal";
+    public static final String FIELD_LIKE_TOTAL = "LikeTotal";
     //Hash Field: 笔记收藏总数
     public static final String FIELD_COLLECT_TOTAL = "collectTotal";
     //Hash Field: 粉丝总数
