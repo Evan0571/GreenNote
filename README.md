@@ -1,330 +1,96 @@
 # GreenNote
 
-GreenNote 是一个基于 **Spring Boot 3 + Spring Cloud Alibaba** 的微服务后端项目。系统通过 **Nacos** 做注册发现，**Gateway** 统一入口，覆盖认证、用户、笔记、关系、评论、搜索、计数、对象存储等能力。
+**GreenNote is a Java 17 backend for sharing photo and video notes.** Users can publish up to eight photos or a video per note, follow creators, reply to comments, and search by title or topic.
 
-## 技术栈
+[Architecture](#architecture) · [Request flows](docs/architecture.md) · [Build and run](#build-and-run) · [中文说明](README.zh-CN.md)
 
-- Java 17
-- Spring Boot 3.0.2
-- Spring Cloud 2022.0.0 / Spring Cloud Alibaba 2022.0.0.0
-- MyBatis + MySQL + Druid
-- Redis
-- RocketMQ
-- Elasticsearch + Canal
-- MinIO / Aliyun OSS
-- Sa-Token
+## Architecture
 
-## 项目结构
+GreenNote consists of 12 Spring Boot applications. Spring Cloud Gateway routes HTTP requests, Nacos provides service discovery, and services call each other through OpenFeign. The diagram shows the main paths for publishing, reading, and finding a note.
 
-```text
-GreenNote
-├── GreenNote-auth                    # 认证服务
-├── GreenNote-gateway                 # API 网关
-├── GreenNote-user                    # 用户服务（api + biz）
-├── GreenNote-note                    # 笔记服务（api + biz）
-├── GreenNote-user-relation           # 关注/粉丝关系服务（api + biz）
-├── GreenNote-comment                 # 评论服务（api + biz）
-├── GreenNote-count                   # 计数服务（api + biz）
-├── GreenNote-search                  # 搜索服务（api + biz）
-├── GreenNote-oss                     # 文件/对象存储服务（api + biz）
-├── GreenNote-kv                      # KV 服务（api + biz）
-├── GreenNote-distributed-id-generator# 分布式 ID 服务（api + biz）
-├── GreenNote-data-align              # 数据对齐任务服务
-└── GreenNote-framework               # 公共模块与自定义 starter
+```mermaid
+flowchart TB
+    G("Gateway · Sa-Token")
+    G --> U["Auth · Users · Follows"]
+    G --> N["Notes · Comments"]
+    G --> S["Search"]
+    G --> F["File uploads"]
+    U --> DB[("MySQL")]
+    N --> DB
+    N --> R["Caffeine · Redis"]
+    N --> Q{{"RocketMQ"}}
+    Q -. note body .-> K["KV · Cassandra"]
+    Q -. likes .-> C["Counts · Redis + MySQL"]
+    S --> E[("Elasticsearch")]
+    F --> M[("MinIO")]
+    classDef entry fill:#114538,stroke:#114538,color:#fff
+    classDef service fill:#e1f5eb,stroke:#358062,color:#103d31
+    classDef store fill:#edf3fc,stroke:#6384ab,color:#193957
+    classDef broker fill:#fff1d4,stroke:#b48233,color:#573609
+    class G entry
+    class U,N,S,F,K,C service
+    class DB,R,E,M store
+    class Q broker
 ```
 
-## 服务端口（默认）
+Dotted arrows show asynchronous delivery. A separate [Canal consumer][canal] reads MySQL changes and updates Elasticsearch, so a new note can appear in search after it becomes readable by ID.
 
-| 服务 | 端口 |
-| --- | --- |
-| GreenNote-gateway | 8000 |
-| GreenNote-auth | 8080 |
-| GreenNote-oss | 8081 |
-| GreenNote-user | 8082 |
-| GreenNote-kv | 8084 |
-| GreenNote-distributed-id-generator | 8085 |
-| GreenNote-note | 8086 |
-| GreenNote-user-relation | 8087 |
-| GreenNote-count | 8090 |
-| GreenNote-data-align | 8091 |
-| GreenNote-search | 8092 |
-| GreenNote-comment | 8093 |
+## Inside a note request
 
-## 网关路由（统一入口）
-
-启动 `GreenNote-gateway` 后，请求前缀如下：
-
-- `/auth/**` → `GreenNote-auth`
-- `/user/**` → `GreenNote-user`
-- `/note/**` → `GreenNote-note`
-- `/relation/**` → `GreenNote-user-relation`
-- `/comment/**` → `GreenNote-comment`
-- `/search/**` → `GreenNote-search`
-- `/count/**` → `GreenNote-count`
-- `/file/**` → `GreenNote-oss`
-- `/kv/**` → `GreenNote-kv`
-
----
-
-## 本地中间件
-
-> 建议全部通过 Docker 起，避免本机污染。
-
-| 中间件 | 默认端口 | 用途 |
+| Operation | How it works | Start in the code |
 | --- | --- | --- |
-| Nacos | 8848 | 服务注册/配置中心 |
-| MySQL | 3306 | 业务主库（`greennote`） |
-| Redis | 6379 | 缓存、会话、分布式能力 |
-| RocketMQ NameServer/Broker | 9876 / 10911 | 消息队列 |
-| Elasticsearch | 9200 | 搜索引擎 |
-| Canal Server | 11111 | 订阅 MySQL Binlog 做索引同步 |
-| MinIO | 9000 / 9001 | 对象存储 |
-| XXL-Job Admin（可选） | 7777 | 数据对齐任务调度 |
+| Publish | The note service gets a Snowflake ID. For notes with text, a RocketMQ transaction coordinates the MySQL metadata insert with a message that carries the body to Cassandra. | [Transaction listener][publish] · [Body consumer][body] |
+| Read | The service checks Caffeine, then Redis. On a miss it reads MySQL and fetches the profile and optional body in parallel with `CompletableFuture`. | [`findNoteDetail`][notes] · [Cache sequence](docs/architecture.md#reading-a-note) |
+| Like or unlike | The API records a change for one user and note. A background worker updates the two totals displayed on the note and the creator’s profile. | [State change][state] · [Count consumer][counts] |
+| Search | An Elasticsearch query gives title matches twice the weight of topic matches. Readers can filter by note type or date and sort by recency, likes, comments, or saves. | [`searchNote`][search] |
 
----
+### Why two cache levels?
 
-## 本地环境与凭据
+Redis shares note details across instances. Caffeine lets one instance serve repeated reads without a network round trip. A cold read fills Redis asynchronously. A later Redis hit warms that instance’s local cache.
 
-运行服务前，把 [.env.example](.env.example) 复制为本机的 `.env`，只填写要启动的服务所需的变量。用独立的开发账号和新密码。不要在仓库中保存真实配置、日志或包含凭据的终端输出。
+In an **isolated cache benchmark**, median throughput rose from **52,192 to 90,315 requests/s** (about 73%) with Caffeine in front of Redis. All reads hit a single prewarmed note. The benchmark excluded the gateway, user service, and MySQL. [See the setup and all six runs](docs/architecture.md#cache-benchmark).
 
-```bash
-# 在仓库根目录执行，已有的 .env 会保留
-(umask 077 && cp -n .env.example .env)
-```
+### How likes stay consistent
 
-- **Spring Boot** 从进程环境读取配置。用 IntelliJ IDEA 时，在对应服务的本地 Run Configuration 中载入 `.env` 或设置环境变量，关闭共享配置。用终端时，先将变量导出到启动服务的进程。仅创建 `.env` 不会自动配置 Java 进程。
-- **MySQL、Redis 和 Druid** 使用各自的账号或密码。含数据源的服务从 `GN_DB_PASSWORD` 读取实际数据库密码，不再加载仓库里的加密串。Druid 管理页使用独立的 `GN_DRUID_*` 凭据。Leaf 服务单独连接 `leaf` 库，读取 `GN_LEAF_DB_*`。
-- **邮件和搜索** 分别需要 SMTP 服务器、邮箱及专用授权码，以及 Canal 客户端凭据和本机词典文件的绝对路径。模板中的可选变量请在需要时再启用。
-- **MyBatis Generator** 仅在手动重新生成 Mapper 时需要额外配置。将下面两个属性填入仓库外的 `~/.greennote/mbg.properties`，限制为本人可读写。常规构建和运行不需要该文件。
+Each user contributes either zero or one like to a note. The note service commits the new state and a version in MySQL before publishing to RocketMQ. The count service locks that row and computes `status - counted_status`. It commits the difference to the note and author totals together with the updated `counted_status`.
 
-```properties
-greennote.db.username=
-greennote.db.password=
-```
+If a worker restarts after committing a like, the next delivery finds that contribution already recorded. The retry adds zero. [Follow a retry through the system](docs/architecture.md#processing-a-like).
 
-## Docker 本地中间件示例
+## Build and run
 
-下面的 Compose 片段只将端口发布到本机，供本地调试。Compose 会从项目目录的 `.env` 读取变量。容器启动前需设置示例用到的变量，Nacos 及 Canal 的数据库账号需另行创建和授权。应用配置和容器凭据需相互匹配。已有数据卷的账号不会因为编辑 `.env` 自动更改。
-
-> 此片段未包含业务建表脚本、Cassandra 或 Redis 的 Roaring Bitmap 和 Bloom Filter 扩展。运行涉及这些组件的功能前，还需准备对应的服务与扩展。
-
-### 1）创建 Docker 网络
+Use **JDK 17** and **Maven 3.9**. The [root POM](pom.xml) pins Spring Boot 3.0.2, Spring Cloud 2022.0.0, and Spring Cloud Alibaba 2022.0.0.0.
 
 ```bash
-docker network create greennote-net
+git clone https://github.com/Evan0571/GreenNote.git
+cd GreenNote
+mvn -DskipTests package
 ```
 
-### 2）创建 `docker-compose.middleware.yml`
+Packaging requires no running services. For local development, start with the [service map and API examples](docs/local-development.md). The backend requires external infrastructure and a base schema. Apply the [like migration](docs/like-migration.md) to that schema before starting the services.
 
-把下面文件保存到仓库根目录（用于本地开发）：
+## Regression tests
 
-```yaml
-version: "3.9"
-
-services:
-  mysql:
-    image: mysql:8.0
-    container_name: greennote-mysql
-    restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: "${GN_MYSQL_ROOT_PASSWORD:?Set GN_MYSQL_ROOT_PASSWORD}"
-      MYSQL_DATABASE: greennote
-      MYSQL_USER: "${GN_DB_USERNAME:?Set GN_DB_USERNAME}"
-      MYSQL_PASSWORD: "${GN_DB_PASSWORD:?Set GN_DB_PASSWORD}"
-      TZ: Asia/Shanghai
-    ports:
-      - "127.0.0.1:3306:3306"
-    command:
-      --default-authentication-plugin=mysql_native_password
-      --character-set-server=utf8mb4
-      --collation-server=utf8mb4_unicode_ci
-    volumes:
-      - ./docker-data/mysql:/var/lib/mysql
-    networks:
-      - greennote-net
-
-  redis:
-    image: redis:7
-    container_name: greennote-redis
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${GN_REDIS_PASSWORD:?Set GN_REDIS_PASSWORD}"]
-    ports:
-      - "127.0.0.1:6379:6379"
-    volumes:
-      - ./docker-data/redis:/data
-    networks:
-      - greennote-net
-
-  nacos:
-    image: nacos/nacos-server:v2.2.3
-    container_name: greennote-nacos
-    restart: unless-stopped
-    environment:
-      - MODE=standalone
-      - SPRING_DATASOURCE_PLATFORM=mysql
-      - MYSQL_SERVICE_HOST=mysql
-      - MYSQL_SERVICE_PORT=3306
-      - MYSQL_SERVICE_DB_NAME=nacos
-      - MYSQL_SERVICE_USER=${GN_NACOS_DB_USERNAME:?Set GN_NACOS_DB_USERNAME}
-      - MYSQL_SERVICE_PASSWORD=${GN_NACOS_DB_PASSWORD:?Set GN_NACOS_DB_PASSWORD}
-      - NACOS_AUTH_ENABLE=true
-      - NACOS_AUTH_IDENTITY_KEY=${GN_NACOS_IDENTITY_KEY:?Set GN_NACOS_IDENTITY_KEY}
-      - NACOS_AUTH_IDENTITY_VALUE=${GN_NACOS_IDENTITY_VALUE:?Set GN_NACOS_IDENTITY_VALUE}
-      - NACOS_AUTH_TOKEN=${GN_NACOS_AUTH_TOKEN:?Set GN_NACOS_AUTH_TOKEN}
-    ports:
-      - "127.0.0.1:8848:8848"
-      - "127.0.0.1:9848:9848"
-    depends_on:
-      - mysql
-    networks:
-      - greennote-net
-
-  rocketmq-namesrv:
-    image: apache/rocketmq:5.1.4
-    container_name: greennote-rmq-namesrv
-    restart: unless-stopped
-    command: sh mqnamesrv
-    ports:
-      - "127.0.0.1:9876:9876"
-    networks:
-      - greennote-net
-
-  rocketmq-broker:
-    image: apache/rocketmq:5.1.4
-    container_name: greennote-rmq-broker
-    restart: unless-stopped
-    command: sh mqbroker -n rocketmq-namesrv:9876 --enable-proxy
-    ports:
-      - "127.0.0.1:10911:10911"
-      - "127.0.0.1:10909:10909"
-    depends_on:
-      - rocketmq-namesrv
-    networks:
-      - greennote-net
-
-  elasticsearch:
-    image: elasticsearch:7.17.17
-    container_name: greennote-es
-    restart: unless-stopped
-    environment:
-      - discovery.type=single-node
-      - ES_JAVA_OPTS=-Xms512m -Xmx512m
-      - xpack.security.enabled=false
-    ports:
-      - "127.0.0.1:9200:9200"
-    volumes:
-      - ./docker-data/es:/usr/share/elasticsearch/data
-    networks:
-      - greennote-net
-
-  canal:
-    image: canal/canal-server:v1.1.7
-    container_name: greennote-canal
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:11111:11111"
-    environment:
-      - canal.auto.scan=false
-      - canal.destinations=example
-      - canal.instance.master.address=mysql:3306
-      - canal.instance.dbUsername=${GN_CANAL_DB_USERNAME:?Set GN_CANAL_DB_USERNAME}
-      - canal.instance.dbPassword=${GN_CANAL_DB_PASSWORD:?Set GN_CANAL_DB_PASSWORD}
-      - canal.instance.filter.regex=greennote\\..*
-    depends_on:
-      - mysql
-    networks:
-      - greennote-net
-
-  minio:
-    image: minio/minio:latest
-    container_name: greennote-minio
-    restart: unless-stopped
-    environment:
-      MINIO_ROOT_USER: "${GN_MINIO_ACCESS_KEY:?Set GN_MINIO_ACCESS_KEY}"
-      MINIO_ROOT_PASSWORD: "${GN_MINIO_SECRET_KEY:?Set GN_MINIO_SECRET_KEY}"
-    command: server /data --console-address ":9001"
-    ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
-    volumes:
-      - ./docker-data/minio:/data
-    networks:
-      - greennote-net
-
-networks:
-  greennote-net:
-    external: true
-```
-
-### 3）启动 / 停止依赖容器
+The following **26 tests** exercise author identity and visibility, concurrent requests, message redelivery, and recovery from database or cache failures. They use H2 in MySQL mode and test doubles for external services.
 
 ```bash
-# 启动
-docker compose -f docker-compose.middleware.yml up -d
-
-# 查看状态
-docker compose -f docker-compose.middleware.yml ps
-
-# 停止
-docker compose -f docker-compose.middleware.yml down
+mvn -pl GreenNote-note/GreenNote-note-biz,GreenNote-count/GreenNote-count-biz -am \
+  -Dtest=NoteDetailTest,NoteLikeServiceTest,CountNoteLikeConsumerTest \
+  -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
-### 4）初始化配置建议（第一次启动后）
+[Note reads][readtest] · [Like requests][writetest] · [Message replay][replaytest] · [Spring Boot integration tests](docs/local-development.md#tests)
 
-1. 在 MySQL 中创建业务库表结构（项目 SQL 脚本如果在其他仓库，请先导入）。
-2. Nacos 中创建命名空间 `greennote`，并按各服务 `bootstrap.yml` / `application-*.yml` 填入配置。
-3. 若启用搜索增量同步，请确认：
-   - MySQL 已开启 binlog（ROW 模式）
-   - Canal `destination=example`
-   - `GreenNote-search` 的 `canal.*` 配置与容器一致。
-4. 文件上传默认使用 MinIO，通过环境变量提供本地访问凭据。
+## Background
 
----
+GreenNote began as a guided implementation of a written microservices tutorial. The [engineering notes](docs/architecture.md) cover the subsequent work on author identity, cache behavior, and retry-safe like counts.
 
-## 服务配置怎么改
-
-配置文件主要在：
-
-- 大多数服务：`<module>/src/main/resources/config/`
-- 网关服务：`GreenNote-gateway/src/main/resources/`
-
-重点检查：
-
-- `spring.datasource.*`（MySQL 地址、账号、密码）
-- `spring.data.redis.*`（Redis 地址、密码）
-- `spring.cloud.nacos.*`（Nacos 地址与命名空间）
-- `rocketmq.name-server`
-- `elasticsearch.address`、`canal.*`（搜索服务）
-- `storage.minio.*` （对象存储）
-
----
-
-## 项目构建与启动
-
-### 1）编译
-
-```bash
-mvn clean install -DskipTests
-```
-
-### 2）推荐启动顺序
-
-1. `GreenNote-distributed-id-generator`
-2. `GreenNote-kv`
-3. `GreenNote-user`
-4. `GreenNote-auth`
-5. `GreenNote-note`
-6. `GreenNote-user-relation`
-7. `GreenNote-comment`
-8. `GreenNote-count`
-9. `GreenNote-oss`
-10. `GreenNote-search`
-11. `GreenNote-data-align`（按需）
-12. `GreenNote-gateway`
-
----
-
-## 说明
-
-- 本仓库是后端微服务，不包含前端工程。
-- 生产环境请不要直接使用示例密码，建议通过配置中心和密钥管理统一治理。
+[notes]: GreenNote-note/GreenNote-note-biz/src/main/java/com/evan/greennote/note/biz/service/impl/NoteServiceImpl.java#L278
+[publish]: GreenNote-note/GreenNote-note-biz/src/main/java/com/evan/greennote/note/biz/listener/PublishNote2DBLocalTransactionListener.java
+[body]: GreenNote-kv/GreenNote-kv-biz/src/main/java/com/evan/greennote/kv/biz/consumer/SaveNoteContentConsumer.java
+[state]: GreenNote-note/GreenNote-note-biz/src/main/java/com/evan/greennote/note/biz/service/NoteLikeService.java
+[counts]: GreenNote-count/GreenNote-count-biz/src/main/java/com/evan/greennote/count/biz/consumer/CountNoteLikeConsumer.java
+[search]: GreenNote-search/GreenNote-search-biz/src/main/java/com/evan/greennote/search/service/impl/NoteServiceImpl.java#L59
+[canal]: GreenNote-search/GreenNote-search-biz/src/main/java/com/evan/greennote/search/canal/CanalSchedule.java
+[readtest]: GreenNote-note/GreenNote-note-biz/src/test/java/com/evan/greennote/note/biz/service/impl/NoteDetailTest.java
+[writetest]: GreenNote-note/GreenNote-note-biz/src/test/java/com/evan/greennote/note/biz/service/NoteLikeServiceTest.java
+[replaytest]: GreenNote-count/GreenNote-count-biz/src/test/java/com/evan/greennote/count/biz/consumer/CountNoteLikeConsumerTest.java
